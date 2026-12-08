@@ -1,22 +1,25 @@
 import { hashPassword, verifyPassword } from './crypto';
+import { supabase } from './supabaseClient';
 
-const USERS_KEY = '4him_users_v1';
 const CLIENT_SESSION_KEY = '4him_client_session_v1';
 const ADMIN_SESSION_KEY = '4him_admin_session_v1';
 
 let seedPromise = null;
+let cachedHasAdmin = true;
 
-function loadUsers() {
-  try {
-    const raw = localStorage.getItem(USERS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveUsers(users) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+function mapRowToUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    role: row.role,
+    email: row.email,
+    passwordHash: row.password_hash,
+    fullName: row.full_name,
+    companyName: row.company_name,
+    contactPerson: row.contact_person,
+    contactPhone: row.contact_phone,
+    createdAt: row.created_at,
+  };
 }
 
 function sanitizeUser(user) {
@@ -26,42 +29,50 @@ function sanitizeUser(user) {
 }
 
 export async function ensureDefaultAccounts() {
-  const existing = loadUsers();
-  if (existing.length > 0) return existing;
-
   if (!seedPromise) {
     seedPromise = (async () => {
-      const current = loadUsers();
-      if (current.length > 0) return current;
+      const { data: existing, error } = await supabase
+          .from('app_users')
+          .select('id, role');
+
+      if (error) throw new Error(`Supabase auth error: ${error.message}`);
+
+      if (existing && existing.length > 0) {
+        cachedHasAdmin = existing.some((u) => u.role === 'admin');
+        return existing;
+      }
 
       const [adminHash, clientHash] = await Promise.all([
         hashPassword('Admin1234'),
         hashPassword('Client1234'),
       ]);
 
-      const seededUsers = [
+      const seededRows = [
         {
           id: 'ADM-DEFAULT-01',
           role: 'admin',
-          fullName: '4HIM Operations Admin',
+          full_name: '4HIM Operations Admin',
           email: 'admin@4him.com',
-          passwordHash: adminHash,
-          createdAt: new Date().toISOString(),
+          password_hash: adminHash,
         },
         {
           id: 'CLI-DEFAULT-01',
           role: 'client',
           email: 'client@4him.com',
-          passwordHash: clientHash,
-          companyName: 'Cebu Apex Construction',
-          contactPerson: 'Demo Contractor',
-          contactPhone: '0917-555-0199',
-          createdAt: new Date().toISOString(),
+          password_hash: clientHash,
+          company_name: 'Cebu Apex Construction',
+          contact_person: 'Demo Contractor',
+          contact_phone: '0917-555-0199',
         },
       ];
 
-      saveUsers(seededUsers);
-      return seededUsers;
+      const { error: insertError } = await supabase
+          .from('app_users')
+          .upsert(seededRows, { onConflict: 'email' });
+
+      if (insertError) throw new Error(insertError.message);
+      cachedHasAdmin = true;
+      return seededRows;
     })().finally(() => {
       seedPromise = null;
     });
@@ -71,16 +82,16 @@ export async function ensureDefaultAccounts() {
 }
 
 export function hasAnyAdminAccount() {
-  return loadUsers().some((u) => u.role === 'admin');
+  return cachedHasAdmin;
 }
 
 export async function registerClient({
-  companyName,
-  contactPerson,
-  contactPhone,
-  email,
-  password,
-}) {
+                                       companyName,
+                                       contactPerson,
+                                       contactPhone,
+                                       email,
+                                       password,
+                                     }) {
   await ensureDefaultAccounts();
   const normalizedEmail = email.trim().toLowerCase();
   if (!companyName.trim() || !contactPerson.trim() || !contactPhone.trim()) {
@@ -93,27 +104,36 @@ export async function registerClient({
     throw new Error('Password must be at least 8 characters long.');
   }
 
-  const users = loadUsers();
-  if (users.some((u) => u.email === normalizedEmail)) {
+  const { data: existing } = await supabase
+      .from('app_users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+  if (existing) {
     throw new Error('An account with this email is already registered.');
   }
 
   const passwordHash = await hashPassword(password);
-  const newUser = {
+  const newRow = {
     id: `CLI-${Date.now()}`,
     role: 'client',
     email: normalizedEmail,
-    passwordHash,
-    companyName: companyName.trim(),
-    contactPerson: contactPerson.trim(),
-    contactPhone: contactPhone.trim(),
-    createdAt: new Date().toISOString(),
+    password_hash: passwordHash,
+    company_name: companyName.trim(),
+    contact_person: contactPerson.trim(),
+    contact_phone: contactPhone.trim(),
   };
 
-  users.push(newUser);
-  saveUsers(users);
+  const { data: inserted, error } = await supabase
+      .from('app_users')
+      .insert(newRow)
+      .select()
+      .single();
 
-  const safeUser = sanitizeUser(newUser);
+  if (error) throw new Error(error.message);
+
+  const safeUser = sanitizeUser(mapRowToUser(inserted));
   localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(safeUser));
   return safeUser;
 }
@@ -121,13 +141,19 @@ export async function registerClient({
 export async function loginClient({ email, password }) {
   await ensureDefaultAccounts();
   const normalizedEmail = email.trim().toLowerCase();
-  const users = loadUsers();
-  const user = users.find((u) => u.email === normalizedEmail && u.role === 'client');
 
-  if (!user) {
+  const { data: row, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .eq('email', normalizedEmail)
+      .eq('role', 'client')
+      .maybeSingle();
+
+  if (error || !row) {
     throw new Error('Invalid client email or password.');
   }
 
+  const user = mapRowToUser(row);
   const isValid = await verifyPassword(password, user.passwordHash);
   if (!isValid) {
     throw new Error('Invalid client email or password.');
@@ -169,31 +195,45 @@ export async function registerAdmin({ fullName, email, password }) {
     throw new Error('Admin password must be at least 8 characters long.');
   }
 
-  const users = loadUsers();
-  if (users.some((u) => u.email === normalizedEmail)) {
+  const { data: existing } = await supabase
+      .from('app_users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+  if (existing) {
     throw new Error('An account with this email already exists.');
   }
 
-  const adminExists = users.some((u) => u.role === 'admin');
+  const { count } = await supabase
+      .from('app_users')
+      .select('*', { count: 'exact', head: true })
+      .eq('role', 'admin');
+
   const currentAdmin = getAdminSession();
-  if (adminExists && !currentAdmin) {
+  if ((count ?? 0) > 0 && !currentAdmin) {
     throw new Error('Unauthorized: Admin registration is locked. Sign in as an existing admin.');
   }
 
   const passwordHash = await hashPassword(password);
-  const newAdmin = {
+  const newRow = {
     id: `ADM-${Date.now()}`,
     role: 'admin',
-    fullName: fullName.trim(),
+    full_name: fullName.trim(),
     email: normalizedEmail,
-    passwordHash,
-    createdAt: new Date().toISOString(),
+    password_hash: passwordHash,
   };
 
-  users.push(newAdmin);
-  saveUsers(users);
+  const { data: inserted, error } = await supabase
+      .from('app_users')
+      .insert(newRow)
+      .select()
+      .single();
 
-  const safeAdmin = sanitizeUser(newAdmin);
+  if (error) throw new Error(error.message);
+  cachedHasAdmin = true;
+
+  const safeAdmin = sanitizeUser(mapRowToUser(inserted));
   if (!currentAdmin) {
     localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(safeAdmin));
   }
@@ -203,16 +243,21 @@ export async function registerAdmin({ fullName, email, password }) {
 export async function loginAdmin({ email, password }) {
   await ensureDefaultAccounts();
   const normalizedEmail = email.trim().toLowerCase();
-  const users = loadUsers();
-  const account = users.find((u) => u.email === normalizedEmail);
 
-  if (!account) {
+  const { data: row, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+  if (error || !row) {
     throw new Error('Invalid administrator credentials.');
   }
-  if (account.role !== 'admin') {
+  if (row.role !== 'admin') {
     throw new Error('Access denied: Customer accounts cannot access the Admin Console.');
   }
 
+  const account = mapRowToUser(row);
   const isValid = await verifyPassword(password, account.passwordHash);
   if (!isValid) {
     throw new Error('Invalid administrator credentials.');

@@ -3,29 +3,48 @@ import {
   TRUCK_CLASSES,
   INITIAL_OPERATIONAL_DATA,
 } from '../data/constants';
+import { supabase } from './supabaseClient';
 
 const DATA_KEY = '4him_operations_db_v1';
+const STATE_ROW_ID = 'main';
+
+function normalizeState(data) {
+  return {
+    ...data,
+    chatThreads: Array.isArray(data?.chatThreads) ? data.chatThreads : [],
+  };
+}
 
 export function loadOperationsData() {
   try {
     const raw = localStorage.getItem(DATA_KEY);
     if (!raw) {
-      localStorage.setItem(DATA_KEY, JSON.stringify(INITIAL_OPERATIONAL_DATA));
-      return structuredClone(INITIAL_OPERATIONAL_DATA);
+      const initial = normalizeState(structuredClone(INITIAL_OPERATIONAL_DATA));
+      localStorage.setItem(DATA_KEY, JSON.stringify(initial));
+      return initial;
     }
-    const data = JSON.parse(raw);
-    return {
-      ...data,
-      chatThreads: Array.isArray(data.chatThreads) ? data.chatThreads : [],
-    };
+    return normalizeState(JSON.parse(raw));
   } catch {
-    return structuredClone(INITIAL_OPERATIONAL_DATA);
+    return normalizeState(structuredClone(INITIAL_OPERATIONAL_DATA));
   }
 }
 
 export function saveOperationsData(nextData) {
-  localStorage.setItem(DATA_KEY, JSON.stringify(nextData));
+  const normalized = normalizeState(nextData);
+  localStorage.setItem(DATA_KEY, JSON.stringify(normalized));
   window.dispatchEvent(new Event('4him-ops-updated'));
+
+  // Persist to Supabase in the background
+  supabase
+      .from('operations_state')
+      .upsert({
+        id: STATE_ROW_ID,
+        data: normalized,
+        updated_at: new Date().toISOString(),
+      })
+      .then(({ error }) => {
+        if (error) console.error('Supabase sync failed:', error.message);
+      });
 }
 
 export function subscribeToOperations(callback) {
@@ -33,11 +52,56 @@ export function subscribeToOperations(callback) {
     if (e.key === DATA_KEY) callback(loadOperationsData());
   };
   const onLocal = () => callback(loadOperationsData());
+
   window.addEventListener('storage', onStorage);
   window.addEventListener('4him-ops-updated', onLocal);
+
+  // Hydrate from Supabase on mount
+  supabase
+      .from('operations_state')
+      .select('data')
+      .eq('id', STATE_ROW_ID)
+      .maybeSingle()
+      .then(({ data: row, error }) => {
+        if (error) {
+          console.error('Supabase load failed:', error.message);
+          return;
+        }
+        if (row?.data) {
+          const remote = normalizeState(row.data);
+          localStorage.setItem(DATA_KEY, JSON.stringify(remote));
+          callback(remote);
+        } else {
+          // Seed Supabase with initial operational data if empty
+          saveOperationsData(loadOperationsData());
+        }
+      });
+
+  // Listen for live cross-browser updates via Supabase Realtime
+  const channel = supabase
+      .channel('operations-state-live')
+      .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'operations_state',
+            filter: `id=eq.${STATE_ROW_ID}`,
+          },
+          (payload) => {
+            if (payload.new?.data) {
+              const remote = normalizeState(payload.new.data);
+              localStorage.setItem(DATA_KEY, JSON.stringify(remote));
+              callback(remote);
+            }
+          }
+      )
+      .subscribe();
+
   return () => {
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('4him-ops-updated', onLocal);
+    supabase.removeChannel(channel);
   };
 }
 
@@ -65,7 +129,7 @@ export function evaluateTruckEligibility(truckClass, material, volume, trucks) {
   }
 
   const availableUnits = trucks.filter(
-    (t) => t.classId === truckClass.id && t.status === 'Available'
+      (t) => t.classId === truckClass.id && t.status === 'Available'
   ).length;
 
   return {
@@ -103,10 +167,10 @@ export function submitClientOrder(clientUser, payload, paymentPayload = null) {
   }
 
   const eligibility = evaluateTruckEligibility(
-    truckClass,
-    material,
-    payload.volumeCubic,
-    state.trucks
+      truckClass,
+      material,
+      payload.volumeCubic,
+      state.trucks
   );
   if (!eligibility.allowed) {
     throw new Error(`Truck restriction violation: ${eligibility.reason}`);
@@ -132,9 +196,9 @@ export function submitClientOrder(clientUser, payload, paymentPayload = null) {
     downPaymentAmount,
     balanceDueOnArrival,
     downPaymentStatus:
-      paymentPayload?.mode === 'online'
-        ? 'Downpayment Submitted (Pending Verification)'
-        : 'Downpayment Awaiting On-Site Collection',
+        paymentPayload?.mode === 'online'
+            ? 'Downpayment Submitted (Pending Verification)'
+            : 'Downpayment Awaiting On-Site Collection',
     balanceStatus: 'Due Upon Arrival',
     paidAt: new Date().toISOString(),
     balancePaidAt: null,
@@ -148,7 +212,7 @@ export function submitClientOrder(clientUser, payload, paymentPayload = null) {
 
   if (state.autoDispatch) {
     assignedTruck = state.trucks.find(
-      (t) => t.classId === truckClass.id && t.status === 'Available'
+        (t) => t.classId === truckClass.id && t.status === 'Available'
     );
     assignedDriver = state.drivers.find((d) => d.status === 'Available');
 
@@ -188,8 +252,8 @@ export function submitClientOrder(clientUser, payload, paymentPayload = null) {
     assignedDriverName: assignedDriver ? assignedDriver.name : 'Unassigned',
     zoneId: zone.id,
     deliverySite: payload.customAddress?.trim()
-      ? `${zone.name} (${payload.customAddress.trim()})`
-      : zone.name,
+        ? `${zone.name} (${payload.customAddress.trim()})`
+        : zone.name,
     destLat: zone.lat,
     destLng: zone.lng,
     distanceKm: zone.distanceKm,
@@ -213,7 +277,7 @@ export function updateDownPaymentStatus(orderId, nextStatus) {
   if (!order) return;
 
   const isRejected =
-    nextStatus?.includes('Not Received') || nextStatus?.includes('Rejected');
+      nextStatus?.includes('Not Received') || nextStatus?.includes('Rejected');
 
   order.payment = {
     ...(order.payment || {}),
@@ -238,9 +302,9 @@ export function updateDownPaymentStatus(orderId, nextStatus) {
     }
 
     const refInfo =
-      order.payment?.mode === 'online' && order.payment?.referenceNo
-        ? ` (Ref: ${order.payment.referenceNo})`
-        : '';
+        order.payment?.mode === 'online' && order.payment?.referenceNo
+            ? ` (Ref: ${order.payment.referenceNo})`
+            : '';
 
     thread.messages.push({
       id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -274,7 +338,7 @@ export function sendClientOrderMessage(clientUser, orderId, text) {
 
   const state = loadOperationsData();
   const order = state.orders.find(
-    (item) => item.id === orderId && item.clientId === clientUser.id
+      (item) => item.id === orderId && item.clientId === clientUser.id
   );
   if (!order) {
     throw new Error('This order is not available in your account.');
@@ -282,7 +346,7 @@ export function sendClientOrderMessage(clientUser, orderId, text) {
 
   if (!Array.isArray(state.chatThreads)) state.chatThreads = [];
   let thread = state.chatThreads.find(
-    (item) => item.orderId === order.id && item.clientId === clientUser.id
+      (item) => item.orderId === order.id && item.clientId === clientUser.id
   );
   if (!thread) {
     thread = {
