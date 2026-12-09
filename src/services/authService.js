@@ -18,6 +18,9 @@ function mapRowToUser(row) {
     companyName: row.company_name,
     contactPerson: row.contact_person,
     contactPhone: row.contact_phone,
+    passwordResetRequested: Boolean(row.password_reset_requested),
+    passwordResetRequestedAt: row.password_reset_requested_at || null,
+    passwordResetNote: row.password_reset_note || '',
     createdAt: row.created_at,
   };
 }
@@ -180,6 +183,71 @@ export function logoutClient() {
 }
 
 /**
+ * Client Profile (Read + Write) & Password Reset Request
+ */
+export async function getClientProfile(clientId) {
+  const { data: row, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .eq('id', clientId)
+      .eq('role', 'client')
+      .single();
+
+  if (error) throw new Error(error.message);
+
+  const safeUser = sanitizeUser(mapRowToUser(row));
+  localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(safeUser));
+  return safeUser;
+}
+
+export async function updateClientProfile(
+    clientId,
+    { companyName, contactPerson, contactPhone }
+) {
+  if (!companyName?.trim() || !contactPerson?.trim() || !contactPhone?.trim()) {
+    throw new Error('Company name, contact person, and phone number are required.');
+  }
+
+  const { data: updated, error } = await supabase
+      .from('app_users')
+      .update({
+        company_name: companyName.trim(),
+        contact_person: contactPerson.trim(),
+        contact_phone: contactPhone.trim(),
+      })
+      .eq('id', clientId)
+      .eq('role', 'client')
+      .select()
+      .single();
+
+  if (error) throw new Error(error.message);
+
+  const safeUser = sanitizeUser(mapRowToUser(updated));
+  localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(safeUser));
+  return safeUser;
+}
+
+export async function requestClientPasswordReset(clientId, note = '') {
+  const { data: updated, error } = await supabase
+      .from('app_users')
+      .update({
+        password_reset_requested: true,
+        password_reset_requested_at: new Date().toISOString(),
+        password_reset_note: note.trim(),
+      })
+      .eq('id', clientId)
+      .eq('role', 'client')
+      .select()
+      .single();
+
+  if (error) throw new Error(error.message);
+
+  const safeUser = sanitizeUser(mapRowToUser(updated));
+  localStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(safeUser));
+  return safeUser;
+}
+
+/**
  * Admin Authentication (strictly isolated from client accounts)
  */
 export async function registerAdmin({ fullName, email, password }) {
@@ -281,4 +349,42 @@ export function getAdminSession() {
 
 export function logoutAdmin() {
   localStorage.removeItem(ADMIN_SESSION_KEY);
+}
+
+/**
+ * Admin Client Directory (Read + Reset Password)
+ */
+export async function getAllClientProfiles() {
+  const { data: rows, error } = await supabase
+      .from('app_users')
+      .select('*')
+      .eq('role', 'client')
+      .order('password_reset_requested', { ascending: false })
+      .order('created_at', { ascending: false });
+
+  if (error) throw new Error(error.message);
+  return (rows || []).map((row) => sanitizeUser(mapRowToUser(row)));
+}
+
+export async function adminResetClientPassword(clientId, newPassword) {
+  if (!newPassword || newPassword.length < 8) {
+    throw new Error('New password must be at least 8 characters long.');
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  const { data: updated, error } = await supabase
+      .from('app_users')
+      .update({
+        password_hash: passwordHash,
+        password_reset_requested: false,
+        password_reset_requested_at: null,
+        password_reset_note: '',
+      })
+      .eq('id', clientId)
+      .eq('role', 'client')
+      .select()
+      .single();
+
+  if (error) throw new Error(error.message);
+  return sanitizeUser(mapRowToUser(updated));
 }
