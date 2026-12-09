@@ -388,3 +388,77 @@ export async function adminResetClientPassword(clientId, newPassword) {
   if (error) throw new Error(error.message);
   return sanitizeUser(mapRowToUser(updated));
 }
+
+/**
+ * Client Sign-In: Forgot Password (no login required)
+ */
+export async function requestClientPasswordResetByEmail(email, note = '') {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail.includes('@')) {
+    throw new Error('Please enter a valid registered email address.');
+  }
+
+  const { data: row, error: findError } = await supabase
+      .from('app_users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .eq('role', 'client')
+      .maybeSingle();
+
+  if (findError || !row) {
+    throw new Error('No client account found with that email address.');
+  }
+
+  const { error: updateError } = await supabase
+      .from('app_users')
+      .update({
+        password_reset_requested: true,
+        password_reset_requested_at: new Date().toISOString(),
+        password_reset_note: note.trim() || 'Requested from Sign-In page',
+      })
+      .eq('id', row.id);
+
+  if (updateError) throw new Error(updateError.message);
+  return true;
+}
+
+/**
+ * Admin Sign-In: Forgot Password via Recovery Key (no login required)
+ */
+export async function resetAdminPasswordWithRecoveryKey({
+                                                          email,
+                                                          recoveryKey,
+                                                          newPassword,
+                                                        }) {
+  const expectedKey = import.meta.env.VITE_ADMIN_RECOVERY_KEY;
+  if (!expectedKey) {
+    throw new Error('Admin recovery key is not configured on this deployment.');
+  }
+  if (recoveryKey.trim() !== expectedKey) {
+    throw new Error('Invalid admin recovery key.');
+  }
+  if (!newPassword || newPassword.length < 8) {
+    throw new Error('New password must be at least 8 characters long.');
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const { data: row, error: findError } = await supabase
+      .from('app_users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .eq('role', 'admin')
+      .maybeSingle();
+
+  if (findError || !row) {
+    throw new Error('No administrator account found with that email.');
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  const { error: updateError } = await supabase
+      .from('app_users')
+      .update({ password_hash: passwordHash })
+      .eq('id', row.id);
+
+  if (updateError) throw new Error(updateError.message);
+  return true;
+}
