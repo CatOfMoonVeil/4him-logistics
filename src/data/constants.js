@@ -11,6 +11,16 @@ export const DELIVERY_ZONES = [
   { id: 'talisay', name: 'Talisay City Commercial Site', distanceKm: 11, lat: 10.2447, lng: 123.8494 },
   { id: 'lapu', name: 'Lapu-Lapu / Mactan MEPZ', distanceKm: 34, lat: 10.3103, lng: 123.9800 },
   { id: 'consolacion', name: 'Consolacion North Highway', distanceKm: 33, lat: 10.3765, lng: 123.9570 },
+  { id: 'talisay', name: 'Talisay City', lat: 10.2447, lng: 123.8494, distanceKm: 12 },
+  { id: 'minglanilla', name: 'Minglanilla', lat: 10.2450, lng: 123.7963, distanceKm: 16 },
+  { id: 'naga', name: 'City of Naga', lat: 10.2085, lng: 123.7580, distanceKm: 22 },
+  { id: 'carcar', name: 'Carcar City', lat: 10.1061, lng: 123.6402, distanceKm: 40 },
+  { id: 'consolacion', name: 'Consolacion', lat: 10.3762, lng: 123.9577, distanceKm: 14 },
+  { id: 'liloan', name: 'Liloan', lat: 10.4004, lng: 123.9996, distanceKm: 19 },
+  { id: 'danao', name: 'Danao City', lat: 10.5208, lng: 124.0273, distanceKm: 33 },
+  { id: 'lapulapu', name: 'Lapu-Lapu City', lat: 10.3103, lng: 123.9494, distanceKm: 15 },
+  { id: 'cordova', name: 'Cordova', lat: 10.2528, lng: 123.9497, distanceKm: 20 },
+  { id: 'toledo', name: 'Toledo City', lat: 10.3779, lng: 123.6386, distanceKm: 48 },
 ];
 
 export const TRUCK_CLASSES = [
