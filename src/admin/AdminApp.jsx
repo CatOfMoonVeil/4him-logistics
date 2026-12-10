@@ -58,12 +58,10 @@ export default function AdminApp() {
     fetchFleet()
         .then(({ trucks, drivers }) => {
           if (!active) return;
-          if (trucks.length > 0 || drivers.length > 0) {
-            const next = loadOperationsData();
-            if (trucks.length > 0) next.trucks = trucks;
-            if (drivers.length > 0) next.drivers = drivers;
-            saveOperationsData(next);
-          }
+          const next = loadOperationsData();
+          next.trucks = trucks;
+          next.drivers = drivers;
+          saveOperationsData(next);
         })
         .catch((err) => {
           if (active) setFleetError(`Fleet sync failed: ${err.message}`);
