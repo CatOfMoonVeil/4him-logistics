@@ -18,6 +18,7 @@ import { DELIVERY_ZONES, TRUCK_CLASSES } from '../data/constants';
 import { getClientSession, logoutClient } from '../services/authService';
 import {
   loadOperationsData,
+  saveOperationsData,
   subscribeToOperations,
   evaluateTruckEligibility,
   calculateEstimate,
@@ -25,6 +26,7 @@ import {
   formatPHP,
   sendClientOrderMessage,
 } from '../services/logisticsService';
+import { fetchFleet } from '../services/fleetService';
 import CebuMap from '../components/CebuMap';
 import PaymentModal from '../components/PaymentModal';
 import ClientAuth from './ClientAuth';
@@ -56,6 +58,24 @@ export default function ClientApp() {
 
   useEffect(() => {
     return subscribeToOperations((next) => setDb(next));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchFleet()
+        .then(({ trucks, drivers }) => {
+          if (!active) return;
+          const next = loadOperationsData();
+          next.trucks = trucks;
+          next.drivers = drivers;
+          saveOperationsData(next);
+        })
+        .catch((err) => {
+          console.error('Client fleet sync failed:', err.message);
+        });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Only show orders belonging to the currently logged-in company
@@ -187,7 +207,8 @@ export default function ClientApp() {
         type: 'success',
         text: `Order ${order.id} confirmed (${
             paymentData.mode === 'online'
-                ? `${paymentData.channel} · Ref ${paymentData.referenceNo}` : `On-Site · ${paymentData.onsiteOption}`
+                ? `${paymentData.channel} · Ref ${paymentData.referenceNo}`
+                : `On-Site · ${paymentData.onsiteOption}`
         }). Status: ${order.status}.`,
       });
       setActiveTab('track');
