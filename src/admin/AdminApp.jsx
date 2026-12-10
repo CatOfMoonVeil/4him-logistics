@@ -26,6 +26,13 @@ import {
 import CebuMap from '../components/CebuMap';
 import AdminAuth from './AdminAuth';
 import AdminChatSupport from './AdminChatSupport';
+import {
+  fetchFleet,
+  addTruckToDb,
+  addDriverToDb,
+  updateTruckStatusInDb,
+  updateDriverStatusInDb,
+} from '../services/fleetService';
 
 export default function AdminApp() {
   const [adminUser, setAdminUser] = useState(() => getAdminSession());
@@ -40,9 +47,30 @@ export default function AdminApp() {
 
   const [lastSeenAdminChatAt, setLastSeenAdminChatAt] = useState(() => Date.now());
   const [adminChatToast, setAdminChatToast] = useState(null);
+  const [fleetError, setFleetError] = useState('');
 
   useEffect(() => {
     return subscribeToOperations((next) => setDb(next));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchFleet()
+        .then(({ trucks, drivers }) => {
+          if (!active) return;
+          if (trucks.length > 0 || drivers.length > 0) {
+            const next = loadOperationsData();
+            if (trucks.length > 0) next.trucks = trucks;
+            if (drivers.length > 0) next.drivers = drivers;
+            saveOperationsData(next);
+          }
+        })
+        .catch((err) => {
+          if (active) setFleetError(`Fleet sync failed: ${err.message}`);
+        });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const unreadClientMessages = (db.chatThreads || []).flatMap((thread) =>
@@ -106,49 +134,67 @@ export default function AdminApp() {
     saveOperationsData(next);
   };
 
-  const updateTruckStatus = (truckId, status) => {
-    const next = loadOperationsData();
-    const t = next.trucks.find((x) => x.id === truckId);
-    if (t) t.status = status;
-    saveOperationsData(next);
+  const updateTruckStatus = async (truckId, status) => {
+    setFleetError('');
+    try {
+      await updateTruckStatusInDb(truckId, status);
+      const next = loadOperationsData();
+      const t = next.trucks.find((x) => x.id === truckId);
+      if (t) t.status = status;
+      saveOperationsData(next);
+    } catch (err) {
+      setFleetError(`Could not update truck status: ${err.message}`);
+    }
   };
 
-  const updateDriverStatus = (driverId, status) => {
-    const next = loadOperationsData();
-    const d = next.drivers.find((x) => x.id === driverId);
-    if (d) d.status = status;
-    saveOperationsData(next);
+  const updateDriverStatus = async (driverId, status) => {
+    setFleetError('');
+    try {
+      await updateDriverStatusInDb(driverId, status);
+      const next = loadOperationsData();
+      const d = next.drivers.find((x) => x.id === driverId);
+      if (d) d.status = status;
+      saveOperationsData(next);
+    } catch (err) {
+      setFleetError(`Could not update driver status: ${err.message}`);
+    }
   };
 
-  const handleAddTruck = (e) => {
+  const handleAddTruck = async (e) => {
     e.preventDefault();
     if (!newTruckPlate.trim()) return;
-    const next = loadOperationsData();
-    const num = next.trucks.length + 1;
-    next.trucks.push({
-      id: `TRK-${String(num).padStart(2, '0')}`,
-      plate: newTruckPlate.trim().toUpperCase(),
-      classId: newTruckClass,
-      status: 'Available',
-    });
-    saveOperationsData(next);
-    setNewTruckPlate('');
+    setFleetError('');
+    try {
+      const added = await addTruckToDb({
+        plate: newTruckPlate,
+        classId: newTruckClass,
+      });
+      const next = loadOperationsData();
+      next.trucks.push(added);
+      saveOperationsData(next);
+      setNewTruckPlate('');
+    } catch (err) {
+      setFleetError(`Could not add truck: ${err.message}`);
+    }
   };
 
-  const handleAddDriver = (e) => {
+  const handleAddDriver = async (e) => {
     e.preventDefault();
     if (!newDriverName.trim()) return;
-    const next = loadOperationsData();
-    const num = next.drivers.length + 1;
-    next.drivers.push({
-      id: `DRV-${String(num).padStart(2, '0')}`,
-      name: newDriverName.trim(),
-      phone: newDriverPhone.trim() || 'N/A',
-      status: 'Available',
-    });
-    saveOperationsData(next);
-    setNewDriverName('');
-    setNewDriverPhone('');
+    setFleetError('');
+    try {
+      const added = await addDriverToDb({
+        name: newDriverName,
+        phone: newDriverPhone,
+      });
+      const next = loadOperationsData();
+      next.drivers.push(added);
+      saveOperationsData(next);
+      setNewDriverName('');
+      setNewDriverPhone('');
+    } catch (err) {
+      setFleetError(`Could not add driver: ${err.message}`);
+    }
   };
 
   const assignFleetManually = (orderId, truckId, driverId) => {
@@ -739,6 +785,13 @@ export default function AdminApp() {
           {/* TAB 3: TRUCKS & DRIVERS (MANUAL OVERRIDE) */}
           {activeTab === 'fleet' && (
               <div>
+                {fleetError && (
+                    <div className="alert-banner alert-error">
+                      <ShieldAlert size={16} />
+                      <span>{fleetError}</span>
+                    </div>
+                )}
+
                 {db.autoDispatch && (
                     <div className="alert-banner alert-warn">
                       <ShieldAlert size={16} />

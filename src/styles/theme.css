@@ -865,7 +865,6 @@ tr:hover td {
 }
 
 .msg-bubble {
-  max-width: min(75%, 560px);
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--border);
   border-radius: 14px;

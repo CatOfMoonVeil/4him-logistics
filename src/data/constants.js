@@ -1,4 +1,4 @@
-export const QUARRY_HUB = {
+             export const QUARRY_HUB = {
   name: '4HIM Naga Quarry & Dispatch Hub',
   lat: 10.2085,
   lng: 123.7580,
